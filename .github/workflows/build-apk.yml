@@ -5,7 +5,10 @@ on:
     paths:
       - 'capacitor.config.json'
       - 'package.json'
+      - 'index.html'
       - '.github/workflows/build-apk.yml'
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,8 +34,20 @@ jobs:
         run: npx cap sync android
       - name: Build APK
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
         with:
           name: vergi-takip-sistemi-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+      - name: Publish public APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-apk
+          name: Vergi Takip Sistemi Android Uygulaması
+          body: Android uygulamasının güncel APK dosyası.
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          overwrite_files: true
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
