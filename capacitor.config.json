@@ -1,0 +1,15 @@
+{
+  "appId": "com.vergitakip.sistem",
+  "appName": "Vergi Takip Sistemi",
+  "webDir": "www",
+  "server": {
+    "url": "https://vergi-takip-sistemi.vercel.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "vergi-takip-sistemi.vercel.app"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
