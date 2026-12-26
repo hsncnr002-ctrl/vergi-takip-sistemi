@@ -97,6 +97,11 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div id="listMessage" class="message hidden"></div>
 </div>
 <div class="panel">
+<h2>Üye hareketleri ve çevrim içi durumu</h2>
+<div class="hint">Çevrim içi durumu son 90 saniyedeki bağlantı sinyaline göre belirlenir. Liste 30 saniyede bir yenilenir.</div>
+<div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı</th><th>Durum</th><th>Son giriş</th><th>Son hareket</th><th>Hareket zamanı</th></tr></thead><tbody id="activityTable"><tr><td colspan="5">Yükleniyor...</td></tr></tbody></table></div>
+</div>
+<div class="panel">
 <h2>Kullanıcıların yüklediği dekontlar</h2>
 <div class="hint">Kullanıcıların gönderdiği dosyaları buradan görüntüleyebilirsiniz.</div>
 <div id="adminReceipts" class="hint" style="margin-top:12px">Henüz belge yüklenmedi.</div>
@@ -108,12 +113,27 @@ const SUPABASE_URL = "https://lqyhtxiitawkflouqlpz.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ojVC6YNR49F1kImCYnuHdQ_U4SFtsAs";
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const RECEIPT_BUCKET = "tax-receipts";
+let heartbeatTimer=null,activityRefreshTimer=null;
 const $ = id => document.getElementById(id);
 const emailFor = username => `${username.trim().toLowerCase()}@users.vergitakip.invalid`;
 function showMessage(id, text, ok=false){const el=$(id);el.textContent=text;el.className='message '+(ok?'success':'error');}
 function hideMessage(id){$(id).classList.add('hidden');}
 function money(v){return new Intl.NumberFormat('tr-TR',{style:'currency',currency:'TRY'}).format(Number(v||0));}
 function showOnly(id){['loginPanel','userPanel','adminPanel'].forEach(x=>$(x).classList.toggle('hidden',x!==id));}
+async function recordActivity(activity=null,isLogin=false){const {error}=await db.rpc('update_my_presence',{p_activity:activity,p_is_login:isLogin});if(error)console.warn('Üye hareketi kaydedilemedi:',error.message);}
+async function startPresence(){if(heartbeatTimer)clearInterval(heartbeatTimer);await recordActivity(null,false);heartbeatTimer=setInterval(()=>recordActivity(null,false),30000);}
+async function stopPresence(){if(heartbeatTimer)clearInterval(heartbeatTimer);heartbeatTimer=null;}
+async function loadActivityMembers(){
+ const host=$('activityTable');if(!host)return;
+ const {data,error}=await db.from('profiles').select('id,username,role,last_seen_at,last_login_at,last_activity,last_activity_at').order('username');
+ if(error){host.innerHTML='<tr><td colspan="5">Üye hareketleri alınamadı: '+error.message+'</td></tr>';return;}
+ const now=Date.now();host.innerHTML='';
+ for(const p of data||[]){if(p.role==='admin')continue;const online=p.last_seen_at&&(now-new Date(p.last_seen_at).getTime()<90000);const tr=document.createElement('tr');
+  const vals=[p.username,online?'🟢 Çevrim içi':'⚪ Çevrim dışı',p.last_login_at?new Date(p.last_login_at).toLocaleString('tr-TR'):'Henüz giriş yok',p.last_activity||'Henüz hareket yok',p.last_activity_at?new Date(p.last_activity_at).toLocaleString('tr-TR'):'—'];
+  vals.forEach((v)=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});host.appendChild(tr);
+ }
+ if(!host.children.length)host.innerHTML='<tr><td colspan="5">Henüz kullanıcı yok.</td></tr>';
+}
 async function currentProfile(){
  const {data:{user}}=await db.auth.getUser(); if(!user)return null;
  const {data,error}=await db.from('profiles').select('id,username,role').eq('id',user.id).single();
@@ -130,6 +150,7 @@ async function loadUser(profile){
 }
 async function loadAdmin(){
  showOnly('adminPanel');
+ await loadActivityMembers();
  const {data:profiles,error}=await db.from('profiles').select('id,username,role').order('username');
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
@@ -146,6 +167,7 @@ async function loadAdmin(){
   $('usersTable').appendChild(tr);
  });
  await loadAdminReceipts();
+ if(activityRefreshTimer)clearInterval(activityRefreshTimer);activityRefreshTimer=setInterval(loadActivityMembers,30000);
 }
 
 async function signedReceiptUrl(path){
@@ -216,6 +238,7 @@ $('receiptForm').addEventListener('submit',async e=>{
   if(uploadError)throw uploadError;
   const {error:insertError}=await db.from('receipt_submissions').insert({user_id:user.id,file_name:file.name,file_path:path,mime_type:file.type});
   if(insertError){await db.storage.from(RECEIPT_BUCKET).remove([path]);throw insertError;}
+  await recordActivity('Dekont yükledi',false);
   showMessage('receiptMessage','Belgeniz yöneticiye başarıyla iletildi.',true);
   $('receiptForm').reset();
   const profile=await currentProfile();await loadUserReceipts(profile);
@@ -227,7 +250,8 @@ async function refresh(){
  const {data:{session}}=await db.auth.getSession();
  if(!session){showOnly('loginPanel');return;}
  try{const p=await currentProfile();if(!p)throw new Error('Profil bulunamadı.');
- if(p.role==='admin') await loadAdmin(); else await loadUser(p);
+ await startPresence();
+ if(p.role==='admin') await loadAdmin(); else {await recordActivity('Vergi bilgilerini görüntüledi',false);await loadUser(p);}
  }catch(e){showOnly('loginPanel');showMessage('loginMessage','Hesap bilgileri yüklenemedi: '+e.message);}
 }
 $('loginForm').addEventListener('submit',async e=>{
@@ -236,9 +260,10 @@ $('loginForm').addEventListener('submit',async e=>{
  const password=$('loginPassword').value;
  const {error}=await db.auth.signInWithPassword({email:emailFor(username),password});
  if(error){showMessage('loginMessage','Giriş yapılamadı. Kullanıcı adını ve şifreni kontrol et. '+error.message);return;}
+ await recordActivity('Sisteme giriş yaptı',true);
  await refresh();
 });
-async function logout(){await db.auth.signOut();showOnly('loginPanel');}
+async function logout(){await recordActivity('Sistemden çıkış yaptı',false);await stopPresence();if(activityRefreshTimer)clearInterval(activityRefreshTimer);await db.auth.signOut();showOnly('loginPanel');}
 $('logoutUser').onclick=logout;$('logoutAdmin').onclick=logout;
 $('createUserForm').addEventListener('submit',async e=>{
  e.preventDefault();hideMessage('createMessage');
@@ -248,7 +273,7 @@ $('createUserForm').addEventListener('submit',async e=>{
   const response=await fetch(SUPABASE_URL+'/functions/v1/admin-create-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_PUBLISHABLE_KEY},body:JSON.stringify({username,password})});
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||result.message||'Kullanıcı oluşturulamadı.');
-  showMessage('createMessage','Kullanıcı oluşturuldu: '+username,true);$('createUserForm').reset();await loadAdmin();
+  await recordActivity('Yeni kullanıcı oluşturdu: '+username,false);showMessage('createMessage','Kullanıcı oluşturuldu: '+username,true);$('createUserForm').reset();await loadAdmin();
  }catch(err){showMessage('createMessage','Hata: '+err.message+' Edge Function henüz dağıtılmadıysa önce proje dosyalarındaki kurulum adımlarını tamamlayın.');}
 });
 $('taxForm').addEventListener('submit',async e=>{
@@ -258,9 +283,9 @@ $('taxForm').addEventListener('submit',async e=>{
  const amount=Number($('taxAmount').value),description=$('taxDescription').value.trim();
  const {error}=await db.from('tax_records').upsert({user_id,amount,description,updated_at:new Date().toISOString()},{onConflict:'user_id'});
  if(error){showMessage('taxMessage','Kaydedilemedi: '+error.message);return;}
- showMessage('taxMessage','Tutar başarıyla kaydedildi.',true);await loadAdmin();
+ await recordActivity('Kullanıcı vergi tutarı güncelledi',false);showMessage('taxMessage','Tutar başarıyla kaydedildi.',true);await loadAdmin();
 });
-db.auth.onAuthStateChange((_event,session)=>{if(!session)showOnly('loginPanel');});
+db.auth.onAuthStateChange((_event,session)=>{if(!session){stopPresence();if(activityRefreshTimer)clearInterval(activityRefreshTimer);showOnly('loginPanel');}});
 refresh();
 </script>
 </body>
