@@ -115,7 +115,7 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div class="panel">
 <h2>Kullanıcılar</h2>
 <div class="hint">Kullanıcıların yalnızca kendi hesaplarına tanımlanan tutarı görüntüleyebileceği şekilde erişim kuralları uygulanır.</div>
-<div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı adı</th><th>Rol</th><th>Tanımlı tutar</th></tr></thead><tbody id="usersTable"></tbody></table></div>
+<div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı adı</th><th>Rol</th><th>Tanımlı tutar</th><th>Hesap işlemleri</th></tr></thead><tbody id="usersTable"></tbody></table></div>
 <div id="listMessage" class="message hidden"></div>
 </div>
 <div class="panel">
@@ -165,7 +165,7 @@ async function loadPendingMembers(){
 }
 async function currentProfile(){
  const {data:{user}}=await db.auth.getUser(); if(!user)return null;
- const {data,error}=await db.from('profiles').select('id,username,role,approval_status').eq('id',user.id).single();
+ const {data,error}=await db.from('profiles').select('id,username,role,approval_status,account_status').eq('id',user.id).single();
  if(error) throw error; return data;
 }
 async function loadUser(profile){
@@ -177,11 +177,26 @@ async function loadUser(profile){
  showOnly('userPanel');
  await loadUserReceipts(profile);
 }
+async function manageUserAccount(userId,action,username){
+ const prompts={
+  deactivate:`${username} hesabı pasife alınacak. Kullanıcı giriş yapamayacak. Devam edilsin mi?`,
+  activate:`${username} hesabı yeniden aktifleştirilsin mi?`,
+  delete:`${username} hesabı kalıcı olarak kapatılacak. Vergi kayıtları ve dekont dosyaları SİLİNMEYECEK; bunları daha sonra siz manuel silebilirsiniz. Devam edilsin mi?`
+ };
+ if(!confirm(prompts[action]))return;
+ try{
+  const {data:{session}}=await db.auth.getSession();
+  const response=await fetch(SUPABASE_URL+'/functions/v1/admin-manage-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_PUBLISHABLE_KEY},body:JSON.stringify({user_id:userId,action})});
+  const result=await response.json();if(!response.ok)throw new Error(result.error||'İşlem tamamlanamadı.');
+  alert(action==='deactivate'?'Kullanıcı pasife alındı.':action==='activate'?'Kullanıcı yeniden aktifleştirildi.':'Hesap kalıcı olarak kapatıldı. Vergi kayıtları ve dekontlar korundu.');
+  await loadAdmin();
+ }catch(err){alert('Hesap işlemi yapılamadı: '+err.message);}
+}
 async function loadAdmin(){
  showOnly('adminPanel');
  await loadActivityMembers();
  await loadPendingMembers();
- const {data:profiles,error}=await db.from('profiles').select('id,username,role').order('username');
+ const {data:profiles,error}=await db.from('profiles').select('id,username,role,account_status').order('username');
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
  if(recordError) throw recordError;
@@ -194,6 +209,15 @@ async function loadAdmin(){
  profiles.forEach(p=>{
   const tr=document.createElement('tr');
   [p.username,p.role,p.role==='admin'?'—':(amounts.has(p.id)?money(amounts.get(p.id)):'Tanımlanmadı')].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});
+  const actionCell=document.createElement('td');
+  if(p.role!=='admin'){
+   const status=p.account_status||'active';
+   const statusLabel=document.createElement('span');statusLabel.textContent=status==='deleted'?' · Kalıcı silindi':status==='inactive'?' · Pasif':' · Aktif';statusLabel.className='hint';actionCell.appendChild(statusLabel);
+   const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary';toggle.style.margin='4px';toggle.textContent=status==='inactive'?'Aktifleştir':'Pasife Al';toggle.disabled=status==='deleted';
+   toggle.addEventListener('click',()=>manageUserAccount(p.id,status==='inactive'?'activate':'deactivate',p.username));actionCell.appendChild(toggle);
+   const del=document.createElement('button');del.type='button';del.className='danger';del.style.margin='4px';del.textContent='Kalıcı Sil';del.disabled=status==='deleted';del.addEventListener('click',()=>manageUserAccount(p.id,'delete',p.username));actionCell.appendChild(del);
+  }else{actionCell.textContent='Yönetici hesabı korunur';}
+  tr.appendChild(actionCell);
   $('usersTable').appendChild(tr);
  });
  await loadAdminReceipts();
@@ -280,6 +304,7 @@ async function refresh(){
  const {data:{session}}=await db.auth.getSession();
  if(!session){showOnly('loginPanel');return;}
  try{const p=await currentProfile();if(!p)throw new Error('Profil bulunamadı.');
+ if(p.role!=='admin'&&(p.account_status==='inactive'||p.account_status==='deleted')){await db.auth.signOut();showOnly('loginPanel');showMessage('loginMessage',p.account_status==='deleted'?'Bu hesap kalıcı olarak kapatılmış.':'Hesabınız pasif durumda. Yöneticiyle iletişime geçin.');return;}
  if(p.role!=='admin'&&p.approval_status!=='approved'){await db.auth.signOut();showOnly('loginPanel');showMessage('loginMessage','Üyeliğiniz henüz yönetici tarafından onaylanmadı. Onaylandığında giriş yapabilirsiniz.');return;}
  await startPresence();
  if(p.role==='admin') await loadAdmin(); else {await recordActivity('Vergi bilgilerini görüntüledi',false);await loadUser(p);}
