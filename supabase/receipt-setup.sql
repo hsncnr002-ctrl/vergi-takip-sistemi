@@ -68,3 +68,29 @@ using (
     )
   )
 );
+
+-- Yalnızca yöneticilerin dekont kaydını ve dosyasını silebilmesi
+grant delete on public.receipt_submissions to authenticated;
+
+drop policy if exists "Admins delete receipts" on public.receipt_submissions;
+create policy "Admins delete receipts"
+on public.receipt_submissions
+for delete to authenticated
+using (
+  exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.role = 'admin'
+  )
+);
+
+drop policy if exists "Admins delete receipt files" on storage.objects;
+create policy "Admins delete receipt files"
+on storage.objects
+for delete to authenticated
+using (
+  bucket_id = 'tax-receipts'
+  and exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.role = 'admin'
+  )
+);
