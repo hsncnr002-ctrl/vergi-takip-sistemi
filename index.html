@@ -165,8 +165,12 @@ async function loadPendingMembers(){
 }
 async function currentProfile(){
  const {data:{user}}=await db.auth.getUser(); if(!user)return null;
- const {data,error}=await db.from('profiles').select('id,username,role,approval_status,account_status').eq('id',user.id).single();
- if(error) throw error; return data;
+ let result=await db.from('profiles').select('id,username,role,approval_status,account_status').eq('id',user.id).single();
+ if(result.error && /account_status.*does not exist|column .*account_status/i.test(result.error.message)){
+  console.warn('account_status API şemasında henüz görünmüyor; geçici uyumluluk sorgusu kullanılıyor.');
+  result=await db.from('profiles').select('id,username,role,approval_status').eq('id',user.id).single();
+ }
+ if(result.error) throw result.error; return result.data;
 }
 async function loadUser(profile){
  $('welcome').textContent=`Hoş geldin, ${profile.username}`;
@@ -196,7 +200,12 @@ async function loadAdmin(){
  showOnly('adminPanel');
  await loadActivityMembers();
  await loadPendingMembers();
- const {data:profiles,error}=await db.from('profiles').select('id,username,role,account_status').order('username');
+ let profileResult=await db.from('profiles').select('id,username,role,account_status').order('username');
+ if(profileResult.error && /account_status.*does not exist|column .*account_status/i.test(profileResult.error.message)){
+  console.warn('account_status API şemasında henüz görünmüyor; yönetici listesi geçici uyumluluk sorgusuyla açılıyor.');
+  profileResult=await db.from('profiles').select('id,username,role').order('username');
+ }
+ const {data:profiles,error}=profileResult;
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
  if(recordError) throw recordError;
