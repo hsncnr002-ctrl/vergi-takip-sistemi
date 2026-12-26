@@ -182,8 +182,21 @@ async function loadAdminReceipts(){
   const row=document.createElement('div');row.className='file-row';
   const label=document.createElement('span');
   label.textContent=(names.get(item.user_id)||'Bilinmeyen kullanıcı')+' · '+item.file_name+' · '+new Date(item.created_at).toLocaleString('tr-TR');
+  const actions=document.createElement('div');actions.className='actions';
   const link=document.createElement('a');link.textContent='Dekontu görüntüle';link.href=await signedReceiptUrl(item.file_path);link.target='_blank';link.rel='noopener';
-  row.append(label,link);host.appendChild(row);
+  const del=document.createElement('button');del.type='button';del.className='danger';del.textContent='Sil';
+  del.addEventListener('click',async()=>{
+   if(!confirm('Bu dekont kalıcı olarak silinsin mi?'))return;
+   del.disabled=true;del.textContent='Siliniyor...';
+   try{
+    const {error:storageError}=await db.storage.from(RECEIPT_BUCKET).remove([item.file_path]);
+    if(storageError)throw storageError;
+    const {error:rowError}=await db.from('receipt_submissions').delete().eq('id',item.id);
+    if(rowError)throw rowError;
+    await loadAdminReceipts();
+   }catch(err){alert('Dekont silinemedi: '+err.message);del.disabled=false;del.textContent='Sil';}
+  });
+  actions.append(link,del);row.append(label,actions);host.appendChild(row);
  }
 }
 $('receiptForm').addEventListener('submit',async e=>{
