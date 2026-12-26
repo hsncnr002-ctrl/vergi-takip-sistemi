@@ -124,6 +124,15 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı</th><th>Durum</th><th>Son giriş</th><th>Son hareket</th><th>Hareket zamanı</th></tr></thead><tbody id="activityTable"><tr><td colspan="5">Yükleniyor...</td></tr></tbody></table></div>
 </div>
 <div class="panel">
+<h2>Üyelere bildirim gönder</h2>
+<p class="hint">Bir veya birden fazla üyeyi seçerek bildirim gönderebilirsiniz.</p>
+<div id="pushTargets" class="grid hint">Üyeler yükleniyor...</div>
+<label style="margin-top:14px">Bildirim başlığı</label><input id="pushTitle" maxlength="80" placeholder="Örn. Önemli duyuru">
+<label>Bildirim mesajı</label><textarea id="pushBody" rows="3" maxlength="240" placeholder="Üyelere iletilecek mesaj"></textarea>
+<button type="button" id="sendPushButton">Seçilen üyelere gönder</button>
+<div id="pushMessage" class="message hidden"></div>
+</div>
+<div class="panel">
 <h2>Kullanıcıların yüklediği dekontlar</h2>
 <div class="hint">Kullanıcıların gönderdiği dosyaları buradan görüntüleyebilirsiniz.</div>
 <div id="adminReceipts" class="hint" style="margin-top:12px">Henüz belge yüklenmedi.</div>
@@ -196,10 +205,69 @@ async function manageUserAccount(userId,action,username){
   await loadAdmin();
  }catch(err){alert('Hesap işlemi yapılamadı: '+err.message);}
 }
+
+async function loadPushTargets(){
+ const host=$('pushTargets');if(!host)return;
+ const {data,error}=await db.from('profiles').select('id,username,account_status,role').eq('role','user').order('username');
+ if(error){host.textContent='Üyeler alınamadı: '+error.message;return;}
+ host.innerHTML='';
+ (data||[]).filter(p=>p.account_status!=='deleted').forEach(p=>{
+  const label=document.createElement('label');label.style.display='flex';label.style.alignItems='center';label.style.gap='8px';
+  const cb=document.createElement('input');cb.type='checkbox';cb.value=p.id;cb.style.width='auto';cb.style.margin='0';
+  cb.disabled=p.account_status==='inactive';
+  label.append(cb,document.createTextNode(p.username+(p.account_status==='inactive'?' (pasif)':'')));host.appendChild(label);
+ });
+ if(!host.children.length)host.textContent='Bildirim gönderilebilecek üye yok.';
+}
+async function registerPushNotifications(){
+ try{
+  const {data:{user}}=await db.auth.getUser();if(!user)return;
+  if(window.Capacitor?.isNativePlatform?.()){
+   const {PushNotifications}=await import('@capacitor/push-notifications');
+   let perm=await PushNotifications.checkPermissions();
+   if(perm.receive!=='granted')perm=await PushNotifications.requestPermissions();
+   if(perm.receive!=='granted')return;
+   await PushNotifications.register();
+   PushNotifications.addListener('registration',async token=>{
+    const {error}=await db.from('push_tokens').upsert({user_id:user.id,platform:'android',token:token.value,updated_at:new Date().toISOString()},{onConflict:'token'});
+    if(error)console.warn('Android bildirim kaydı:',error.message);
+   });
+   PushNotifications.addListener('registrationError',e=>console.warn('Push kayıt hatası',e));
+  }else if('serviceWorker' in navigator && 'Notification' in window){
+   const permission=await Notification.requestPermission();if(permission!=='granted')return;
+   const [{initializeApp},{getMessaging,getToken}]=await Promise.all([
+    import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/11.10.0/firebase-messaging.js')
+   ]);
+   const app=initializeApp({apiKey:'AIzaSyDe928lCA9LR2TMoABkRg-9ygTfkIwKSEU',authDomain:'vergi-takip-sistemi.firebaseapp.com',projectId:'vergi-takip-sistemi',storageBucket:'vergi-takip-sistemi.firebasestorage.app',messagingSenderId:'267745578119',appId:'1:267745578119:web:ee0dc78c4252671d567c22'});
+   const messaging=getMessaging(app);
+   const sw=await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+   const token=await getToken(messaging,{vapidKey:'BLvAQz7wjYGZibxF7Dy0YTXn0xiFEyNOyOg6yq7GqqjAivCcuOTWwMrCoelNst1qWjXKiXbvhSdMA7dPcaQLjm4',serviceWorkerRegistration:sw});
+   if(token){const {error}=await db.from('push_tokens').upsert({user_id:user.id,platform:'web',token,updated_at:new Date().toISOString()},{onConflict:'token'});if(error)console.warn('Web bildirim kaydı:',error.message);}
+  }
+ }catch(e){console.warn('Bildirim izni/kaydı alınamadı:',e);}
+}
+async function sendMemberPush(){
+ const ids=[...document.querySelectorAll('#pushTargets input:checked')].map(x=>x.value);
+ const title=$('pushTitle').value.trim(),body=$('pushBody').value.trim();
+ if(!ids.length){showMessage('pushMessage','En az bir üye seçin.');return;}
+ if(!title||!body){showMessage('pushMessage','Başlık ve mesaj alanlarını doldurun.');return;}
+ const btn=$('sendPushButton');btn.disabled=true;btn.textContent='Gönderiliyor...';
+ try{
+  const {data:{session}}=await db.auth.getSession();
+  const res=await fetch(SUPABASE_URL+'/functions/v1/send-push-notification',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_PUBLISHABLE_KEY},body:JSON.stringify({user_ids:ids,title,body})});
+  const out=await res.json();if(!res.ok)throw new Error(out.error||'Gönderim başarısız');
+  showMessage('pushMessage',out.message||'Bildirim gönderim isteği tamamlandı.',true);
+ }catch(e){showMessage('pushMessage','Bildirim gönderilemedi: '+e.message);}
+ finally{btn.disabled=false;btn.textContent='Seçilen üyelere gönder';}
+}
+$('sendPushButton')?.addEventListener('click',sendMemberPush);
+
 async function loadAdmin(){
  showOnly('adminPanel');
  await loadActivityMembers();
  await loadPendingMembers();
+ await loadPushTargets();
  const {data:profiles,error}=await db.from('profiles').select('id,username,role,account_status').order('username');
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
@@ -312,6 +380,7 @@ async function refresh(){
  if(p.role!=='admin'&&(p.account_status==='inactive'||p.account_status==='deleted')){await db.auth.signOut();showOnly('loginPanel');showMessage('loginMessage',p.account_status==='deleted'?'Bu hesap kalıcı olarak kapatılmış.':'Hesabınız pasif durumda. Yöneticiyle iletişime geçin.');return;}
  if(p.role!=='admin'&&p.approval_status!=='approved'){await db.auth.signOut();showOnly('loginPanel');showMessage('loginMessage','Üyeliğiniz henüz yönetici tarafından onaylanmadı. Onaylandığında giriş yapabilirsiniz.');return;}
  await startPresence();
+ if(p.role!=='admin') await registerPushNotifications();
  if(p.role==='admin') await loadAdmin(); else {await recordActivity('Vergi bilgilerini görüntüledi',false);await loadUser(p);}
  }catch(e){showOnly('loginPanel');showMessage('loginMessage','Hesap bilgileri yüklenemedi: '+e.message);}
 }
