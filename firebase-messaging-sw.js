@@ -11,10 +11,13 @@ firebase.initializeApp({
 const messaging=firebase.messaging();
 messaging.onBackgroundMessage(payload=>{
  const title=payload.notification?.title||payload.data?.title||'Vergi Takip Sistemi';
- const options={body:payload.notification?.body||payload.data?.body||'',icon:'/icon.svg',data:{url:payload.data?.url||'/'}};
+ const options={body:payload.notification?.body||payload.data?.body||'Yeni bildiriminiz var.',icon:'/icon.svg',data:{url:payload.data?.url||'/'},tag:'vergi-takip-notification'};
  self.registration.showNotification(title,options);
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
- event.waitUntil(clients.openWindow(event.notification.data?.url||'/'));
+ event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{
+  for(const client of list){if('focus' in client)return client.focus();}
+  return clients.openWindow(event.notification.data?.url||'/');
+ }));
 });
