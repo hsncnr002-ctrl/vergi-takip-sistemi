@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vergi Takip Sistemi</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#26364e;--muted:#9aabc2;--accent:#55c6a6}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(135deg,#0b1220,#101b2e);color:#edf4ff;font:15px system-ui,Arial,sans-serif;min-height:100vh}
+header{padding:24px max(20px,calc((100% - 1040px)/2));border-bottom:1px solid var(--line);background:#0b1220}
+.brand{font-size:22px;font-weight:800;letter-spacing:.2px}.brand span{color:var(--accent)}
+main{max-width:1040px;margin:34px auto;padding:0 18px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;margin-bottom:18px;box-shadow:0 12px 35px #0002}
+h1{font-size:25px;margin:0 0 8px}h2{font-size:19px;margin:0 0 16px}.muted,.hint{color:var(--muted)}.hint{font-size:13px;line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+label{display:block;font-size:13px;color:#c5d2e4;margin:0 0 7px}input,textarea{width:100%;padding:12px 13px;border:1px solid #344862;border-radius:9px;background:#0c1728;color:#fff;font:inherit;margin-bottom:13px}
+button{border:0;border-radius:9px;padding:12px 16px;background:var(--accent);color:#06251d;font-weight:750;cursor:pointer}button.secondary{background:#263951;color:#edf4ff}button.danger{background:#9b4545;color:white}
+.actions{display:flex;gap:10px;flex-wrap:wrap}.hidden{display:none!important}.message{padding:12px;border-radius:9px;background:#192b40;margin:12px 0;white-space:pre-wrap}.error{border:1px solid #a84c4c;color:#ffd5d5}.success{border:1px solid #398b70;color:#c9ffeb}
+table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:middle}th{color:#a9bad0;font-size:13px}
+.amount{font-size:34px;font-weight:850;color:var(--accent);margin:10px 0}.topline{display:flex;justify-content:space-between;gap:15px;align-items:center;flex-wrap:wrap}
+@media(max-width:600px){main{margin:18px auto}.panel{padding:17px}table{font-size:13px}th,td{padding:8px 5px}}
+</style>
+</head>
+<body>
+<header><div class="brand">◈ <span>VERGİ</span> TAKİP SİSTEMİ</div></header>
+<main>
+<section id="loginPanel" class="panel">
+<h1>Hesabınıza giriş yapın</h1>
+<p class="muted">Kullanıcı adınız ve size verilen şifreyle giriş yapabilirsiniz.</p>
+<form id="loginForm">
+<label for="loginUsername">Kullanıcı adı</label><input id="loginUsername" autocomplete="username" required>
+<label for="loginPassword">Şifre</label><input id="loginPassword" type="password" autocomplete="current-password" required>
+<button type="submit">Giriş Yap</button>
+</form>
+<div id="loginMessage" class="message hidden"></div>
+<p class="hint">Bu sistemde görüntülenen tutarlar yönetici tarafından girilen bilgilendirme tutarlarıdır. GİB veya başka bir kamu kurumundan otomatik borç sorgulaması yapılmaz.</p>
+</section>
+
+<section id="userPanel" class="panel hidden">
+<div class="topline"><div><h1>Vergi Bilgilerim</h1><div id="welcome" class="muted"></div></div><button class="secondary" id="logoutUser">Çıkış Yap</button></div>
+<div class="muted" style="margin-top:24px">Yönetici tarafından hesabınıza tanımlanan tutar</div>
+<div class="amount" id="userAmount">₺0,00</div>
+<div id="userDescription" class="muted"></div>
+<p class="hint">Bu tutar sistem yöneticisinin girdiği bilgilendirme kaydıdır; resmî vergi borcu veya GİB sorgulama sonucu değildir.</p>
+<div id="userMessage" class="message hidden"></div>
+</section>
+
+<section id="adminPanel" class="hidden">
+<div class="panel">
+<div class="topline"><div><h1>Yönetim Paneli</h1><div class="muted">Kullanıcı ve tutar yönetimi</div></div><button class="secondary" id="logoutAdmin">Çıkış Yap</button></div>
+</div>
+<div class="grid">
+<div class="panel">
+<h2>Yeni kullanıcı oluştur</h2>
+<form id="createUserForm">
+<label>Kullanıcı adı</label><input id="newUsername" required minlength="3" autocomplete="off">
+<label>Geçici şifre</label><input id="newPassword" type="password" required minlength="6">
+<button type="submit">Kullanıcı Oluştur</button>
+</form>
+<div id="createMessage" class="message hidden"></div>
+</div>
+<div class="panel">
+<h2>Vergi tutarı tanımla</h2>
+<form id="taxForm">
+<label>Kullanıcı</label><select id="taxUser" required style="width:100%;padding:12px;border:1px solid #344862;border-radius:9px;background:#0c1728;color:white;margin-bottom:13px"></select>
+<label>Tutar (TL)</label><input id="taxAmount" type="number" min="0" step="0.01" required>
+<label>Açıklama</label><textarea id="taxDescription" rows="3" placeholder="İsteğe bağlı açıklama"></textarea>
+<button type="submit">Tutarı Kaydet</button>
+</form>
+<div id="taxMessage" class="message hidden"></div>
+</div>
+</div>
+<div class="panel">
+<h2>Kullanıcılar</h2>
+<div class="hint">Kullanıcıların yalnızca kendi hesaplarına tanımlanan tutarı görüntüleyebileceği şekilde erişim kuralları uygulanır.</div>
+<div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı adı</th><th>Rol</th><th>Tanımlı tutar</th></tr></thead><tbody id="usersTable"></tbody></table></div>
+<div id="listMessage" class="message hidden"></div>
+</div>
+</section>
+</main>
+<script>
+const SUPABASE_URL = "https://lqyhtxiitawkflouqlpz.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ojVC6YNR49F1kImCYnuHdQ_U4SFtsAs";
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const $ = id => document.getElementById(id);
+const emailFor = username => `${username.trim().toLowerCase()}@users.vergitakip.invalid`;
+function showMessage(id, text, ok=false){const el=$(id);el.textContent=text;el.className='message '+(ok?'success':'error');}
+function hideMessage(id){$(id).classList.add('hidden');}
+function money(v){return new Intl.NumberFormat('tr-TR',{style:'currency',currency:'TRY'}).format(Number(v||0));}
+function showOnly(id){['loginPanel','userPanel','adminPanel'].forEach(x=>$(x).classList.toggle('hidden',x!==id));}
+async function currentProfile(){
+ const {data:{user}}=await db.auth.getUser(); if(!user)return null;
+ const {data,error}=await db.from('profiles').select('id,username,role').eq('id',user.id).single();
+ if(error) throw error; return data;
+}
+async function loadUser(profile){
+ $('welcome').textContent=`Hoş geldin, ${profile.username}`;
+ const {data,error}=await db.from('tax_records').select('amount,description,updated_at').eq('user_id',profile.id).maybeSingle();
+ if(error) throw error;
+ $('userAmount').textContent=data?money(data.amount):'Henüz tutar girilmedi';
+ $('userDescription').textContent=data?.description||'Hesabınıza henüz bir açıklama eklenmedi.';
+ showOnly('userPanel');
+}
+async function loadAdmin(){
+ showOnly('adminPanel');
+ const {data:profiles,error}=await db.from('profiles').select('id,username,role').order('username');
+ if(error) throw error;
+ const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
+ if(recordError) throw recordError;
+ const amounts=new Map((records||[]).map(r=>[r.user_id,r.amount]));
+ $('taxUser').innerHTML='';
+ $('usersTable').innerHTML='';
+ profiles.filter(p=>p.role!=='admin').forEach(p=>{
+  const opt=document.createElement('option');opt.value=p.id;opt.textContent=p.username;$('taxUser').appendChild(opt);
+ });
+ profiles.forEach(p=>{
+  const tr=document.createElement('tr');
+  [p.username,p.role,p.role==='admin'?'—':(amounts.has(p.id)?money(amounts.get(p.id)):'Tanımlanmadı')].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});
+  $('usersTable').appendChild(tr);
+ });
+}
+async function refresh(){
+ const {data:{session}}=await db.auth.getSession();
+ if(!session){showOnly('loginPanel');return;}
+ try{const p=await currentProfile();if(!p)throw new Error('Profil bulunamadı.');
+ if(p.role==='admin') await loadAdmin(); else await loadUser(p);
+ }catch(e){showOnly('loginPanel');showMessage('loginMessage','Hesap bilgileri yüklenemedi: '+e.message);}
+}
+$('loginForm').addEventListener('submit',async e=>{
+ e.preventDefault();hideMessage('loginMessage');
+ const username=$('loginUsername').value.trim();
+ const password=$('loginPassword').value;
+ const {error}=await db.auth.signInWithPassword({email:emailFor(username),password});
+ if(error){showMessage('loginMessage','Giriş yapılamadı. Kullanıcı adını ve şifreni kontrol et. '+error.message);return;}
+ await refresh();
+});
+async function logout(){await db.auth.signOut();showOnly('loginPanel');}
+$('logoutUser').onclick=logout;$('logoutAdmin').onclick=logout;
+$('createUserForm').addEventListener('submit',async e=>{
+ e.preventDefault();hideMessage('createMessage');
+ const username=$('newUsername').value.trim().toLowerCase(),password=$('newPassword').value;
+ const {data:{session}}=await db.auth.getSession();
+ try{
+  const response=await fetch(SUPABASE_URL+'/functions/v1/admin-create-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_PUBLISHABLE_KEY},body:JSON.stringify({username,password})});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||result.message||'Kullanıcı oluşturulamadı.');
+  showMessage('createMessage','Kullanıcı oluşturuldu: '+username,true);$('createUserForm').reset();await loadAdmin();
+ }catch(err){showMessage('createMessage','Hata: '+err.message+' Edge Function henüz dağıtılmadıysa önce proje dosyalarındaki kurulum adımlarını tamamlayın.');}
+});
+$('taxForm').addEventListener('submit',async e=>{
+ e.preventDefault();hideMessage('taxMessage');
+ const user_id=$('taxUser').value;
+ if(!user_id){showMessage('taxMessage','Önce bir kullanıcı oluşturmalısınız.');return;}
+ const amount=Number($('taxAmount').value),description=$('taxDescription').value.trim();
+ const {error}=await db.from('tax_records').upsert({user_id,amount,description,updated_at:new Date().toISOString()},{onConflict:'user_id'});
+ if(error){showMessage('taxMessage','Kaydedilemedi: '+error.message);return;}
+ showMessage('taxMessage','Tutar başarıyla kaydedildi.',true);await loadAdmin();
+});
+db.auth.onAuthStateChange((_event,session)=>{if(!session)showOnly('loginPanel');});
+refresh();
+</script>
+</body>
+</html>
