@@ -147,10 +147,10 @@ async function startPresence(){if(heartbeatTimer)clearInterval(heartbeatTimer);a
 async function stopPresence(){if(heartbeatTimer)clearInterval(heartbeatTimer);heartbeatTimer=null;}
 async function loadActivityMembers(){
  const host=$('activityTable');if(!host)return;
- const {data,error}=await db.from('profiles').select('id,username,role,last_seen_at,last_login_at,last_activity,last_activity_at').order('username');
+ const {data,error}=await db.from('profiles').select('id,username,role,account_status,last_seen_at,last_login_at,last_activity,last_activity_at').order('username');
  if(error){host.innerHTML='<tr><td colspan="5">Üye hareketleri alınamadı: '+error.message+'</td></tr>';return;}
  const now=Date.now();host.innerHTML='';
- for(const p of data||[]){if(p.role==='admin')continue;const online=p.last_seen_at&&(now-new Date(p.last_seen_at).getTime()<90000);const tr=document.createElement('tr');
+ for(const p of data||[]){if(p.role==='admin'||p.account_status==='deleted')continue;const online=p.last_seen_at&&(now-new Date(p.last_seen_at).getTime()<90000);const tr=document.createElement('tr');
   const vals=[p.username,online?'🟢 Çevrim içi':'⚪ Çevrim dışı',p.last_login_at?new Date(p.last_login_at).toLocaleString('tr-TR'):'Henüz giriş yok',p.last_activity||'Henüz hareket yok',p.last_activity_at?new Date(p.last_activity_at).toLocaleString('tr-TR'):'—'];
   vals.forEach((v)=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});host.appendChild(tr);
  }
@@ -200,22 +200,18 @@ async function loadAdmin(){
  showOnly('adminPanel');
  await loadActivityMembers();
  await loadPendingMembers();
- let profileResult=await db.from('profiles').select('id,username,role,account_status').order('username');
- if(profileResult.error && /account_status.*does not exist|column .*account_status/i.test(profileResult.error.message)){
-  console.warn('account_status API şemasında henüz görünmüyor; yönetici listesi geçici uyumluluk sorgusuyla açılıyor.');
-  profileResult=await db.from('profiles').select('id,username,role').order('username');
- }
- const {data:profiles,error}=profileResult;
+ const {data:profiles,error}=await db.from('profiles').select('id,username,role,account_status').order('username');
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
  if(recordError) throw recordError;
  const amounts=new Map((records||[]).map(r=>[r.user_id,r.amount]));
  $('taxUser').innerHTML='';
  $('usersTable').innerHTML='';
- profiles.filter(p=>p.role!=='admin').forEach(p=>{
+ const visibleProfiles=(profiles||[]).filter(p=>p.account_status!=='deleted');
+ visibleProfiles.filter(p=>p.role!=='admin').forEach(p=>{
   const opt=document.createElement('option');opt.value=p.id;opt.textContent=p.username;$('taxUser').appendChild(opt);
  });
- profiles.forEach(p=>{
+ visibleProfiles.forEach(p=>{
   const tr=document.createElement('tr');
   [p.username,p.role,p.role==='admin'?'—':(amounts.has(p.id)?money(amounts.get(p.id)):'Tanımlanmadı')].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});
   const actionCell=document.createElement('td');
