@@ -37,6 +37,17 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <button type="submit">Giriş Yap</button>
 </form>
 <div id="loginMessage" class="message hidden"></div>
+<div class="panel" style="margin-top:20px">
+<h2>Üyelik başvurusu</h2>
+<p class="hint">Kullanıcı adını ve şifreni oluştur. Yönetici onayından sonra giriş yapabilirsin.</p>
+<form id="signupForm">
+<label>Kullanıcı adı</label><input id="signupUsername" required minlength="3" maxlength="30" pattern="[a-zA-Z0-9._-]+" autocomplete="username">
+<label>Şifre</label><input id="signupPassword" type="password" required minlength="6" autocomplete="new-password">
+<label>Şifreyi tekrar gir</label><input id="signupPassword2" type="password" required minlength="6" autocomplete="new-password">
+<button type="submit" id="signupButton">Başvuru Gönder</button>
+</form>
+<div id="signupMessage" class="message hidden"></div>
+</div>
 <p class="hint">Bu tutar sadece bilgilendirme amaçlıdır.</p>
 </section>
 
@@ -91,6 +102,10 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 </div>
 </div>
 <div class="panel">
+<h2>Onay bekleyen üyeler</h2>
+<div id="pendingMembers" class="hint">Başvurular yükleniyor...</div>
+</div>
+<div class="panel">
 <h2>Kullanıcılar</h2>
 <div class="hint">Kullanıcıların yalnızca kendi hesaplarına tanımlanan tutarı görüntüleyebileceği şekilde erişim kuralları uygulanır.</div>
 <div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı adı</th><th>Rol</th><th>Tanımlı tutar</th></tr></thead><tbody id="usersTable"></tbody></table></div>
@@ -134,9 +149,16 @@ async function loadActivityMembers(){
  }
  if(!host.children.length)host.innerHTML='<tr><td colspan="5">Henüz kullanıcı yok.</td></tr>';
 }
+async function loadPendingMembers(){
+ const host=$('pendingMembers');host.textContent='Başvurular yükleniyor...';
+ const {data,error}=await db.from('profiles').select('id,username,created_at').eq('approval_status','pending').order('created_at',{ascending:false});
+ if(error){host.textContent='Başvurular alınamadı: '+error.message;return;}
+ host.innerHTML='';if(!data?.length){host.textContent='Onay bekleyen başvuru yok.';return;}
+ for(const p of data){const row=document.createElement('div');row.className='file-row';const name=document.createElement('strong');name.textContent=p.username+' · '+new Date(p.created_at).toLocaleString('tr-TR');const btn=document.createElement('button');btn.textContent='Onayla';btn.addEventListener('click',async()=>{btn.disabled=true;btn.textContent='Onaylanıyor...';try{const {data:{session}}=await db.auth.getSession();const res=await fetch(SUPABASE_URL+'/functions/v1/admin-approve-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_PUBLISHABLE_KEY},body:JSON.stringify({user_id:p.id})});const out=await res.json();if(!res.ok)throw new Error(out.error||'Onay başarısız');await loadAdmin();}catch(err){alert('Onay verilemedi: '+err.message);btn.disabled=false;btn.textContent='Onayla';}});row.append(name,btn);host.appendChild(row);}
+}
 async function currentProfile(){
  const {data:{user}}=await db.auth.getUser(); if(!user)return null;
- const {data,error}=await db.from('profiles').select('id,username,role').eq('id',user.id).single();
+ const {data,error}=await db.from('profiles').select('id,username,role,approval_status').eq('id',user.id).single();
  if(error) throw error; return data;
 }
 async function loadUser(profile){
@@ -151,6 +173,7 @@ async function loadUser(profile){
 async function loadAdmin(){
  showOnly('adminPanel');
  await loadActivityMembers();
+ await loadPendingMembers();
  const {data:profiles,error}=await db.from('profiles').select('id,username,role').order('username');
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
@@ -250,16 +273,27 @@ async function refresh(){
  const {data:{session}}=await db.auth.getSession();
  if(!session){showOnly('loginPanel');return;}
  try{const p=await currentProfile();if(!p)throw new Error('Profil bulunamadı.');
+ if(p.role!=='admin'&&p.approval_status!=='approved'){await db.auth.signOut();showOnly('loginPanel');showMessage('loginMessage','Üyeliğiniz henüz yönetici tarafından onaylanmadı. Onaylandığında giriş yapabilirsiniz.');return;}
  await startPresence();
  if(p.role==='admin') await loadAdmin(); else {await recordActivity('Vergi bilgilerini görüntüledi',false);await loadUser(p);}
  }catch(e){showOnly('loginPanel');showMessage('loginMessage','Hesap bilgileri yüklenemedi: '+e.message);}
 }
+$('signupForm').addEventListener('submit',async e=>{
+ e.preventDefault();hideMessage('signupMessage');
+ const username=$('signupUsername').value.trim().toLowerCase(),password=$('signupPassword').value;
+ if(!/^[a-z0-9._-]{3,30}$/.test(username)){showMessage('signupMessage','Kullanıcı adı 3-30 karakter olmalı; harf, rakam, nokta, tire ve alt çizgi kullanın.');return;}
+ if(password!==$('signupPassword2').value){showMessage('signupMessage','Şifreler aynı değil.');return;}
+ const btn=$('signupButton');btn.disabled=true;btn.textContent='Gönderiliyor...';
+ try{const res=await fetch(SUPABASE_URL+'/functions/v1/public-signup',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_PUBLISHABLE_KEY},body:JSON.stringify({username,password})});const out=await res.json();if(!res.ok)throw new Error(out.error||'Başvuru oluşturulamadı.');$('signupForm').reset();showMessage('signupMessage','Başvurunuz alındı. Yönetici onayından sonra kullanıcı adı ve şifrenizle giriş yapabilirsiniz.',true);}
+ catch(err){showMessage('signupMessage','Başvuru gönderilemedi: '+err.message);}
+ finally{btn.disabled=false;btn.textContent='Başvuru Gönder';}
+});
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();hideMessage('loginMessage');
  const username=$('loginUsername').value.trim();
  const password=$('loginPassword').value;
  const {error}=await db.auth.signInWithPassword({email:emailFor(username),password});
- if(error){showMessage('loginMessage','Giriş yapılamadı. Kullanıcı adını ve şifreni kontrol et. '+error.message);return;}
+ if(error){showMessage('loginMessage','Giriş yapılamadı. Kullanıcı adı veya şifre hatalı olabilir; üyeliğiniz henüz onaylanmamış da olabilir.');return;}
  await recordActivity('Sisteme giriş yaptı',true);
  await refresh();
 });
