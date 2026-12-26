@@ -34,6 +34,8 @@ jobs:
         run: npx cap sync android
       - name: Build APK
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Rename APK for website download
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk vergi-takip-sistemi.apk
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -46,7 +48,7 @@ jobs:
           tag_name: android-apk
           name: Vergi Takip Sistemi Android Uygulaması
           body: Android uygulamasının güncel APK dosyası.
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+          files: vergi-takip-sistemi.apk
           overwrite_files: true
           make_latest: true
         env:
