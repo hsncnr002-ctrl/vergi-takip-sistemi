@@ -6,6 +6,8 @@ on:
       - 'capacitor.config.json'
       - 'package.json'
       - 'index.html'
+      - 'firebase-messaging-sw.js'
+      - 'google-services.json'
       - '.github/workflows/build-apk.yml'
 permissions:
   contents: write
@@ -30,6 +32,13 @@ jobs:
         run: mkdir -p www && cp index.html www/index.html
       - name: Create Android project
         run: npx cap add android
+      - name: Configure Firebase Android
+        run: |
+          test -n "${{ secrets.FIREBASE_ANDROID_CONFIG }}" || (echo "FIREBASE_ANDROID_CONFIG secret is missing" && exit 1)
+          echo "${{ secrets.FIREBASE_ANDROID_CONFIG }}" | base64 --decode > android/app/google-services.json
+          sed -i "/^apply plugin: 'com.android.application'/a apply plugin: 'com.google.gms.google-services'" android/app/build.gradle
+          sed -i "/^dependencies {/a\\    implementation platform('com.google.firebase:firebase-bom:34.0.0')\\n    implementation 'com.google.firebase:firebase-messaging'" android/app/build.gradle
+          sed -i "/^dependencies {/a\\    classpath 'com.google.gms:google-services:4.4.3'" android/build.gradle
       - name: Sync Android project
         run: npx cap sync android
       - name: Build APK
