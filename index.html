@@ -138,6 +138,11 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div id="pushMessage" class="message hidden"></div>
 </div>
 <div class="panel">
+<h2>Gönderilen mesajlar ve okunma durumu</h2>
+<div class="hint">Üyelere gönderilen mesajların okunup okunmadığını buradan takip edebilirsiniz.</div>
+<div id="adminMessageStatus" class="hint" style="margin-top:12px">Mesajlar yükleniyor...</div>
+</div>
+<div class="panel">
 <h2>Kullanıcıların yüklediği dekontlar</h2>
 <div class="hint">Kullanıcıların gönderdiği dosyaları buradan görüntüleyebilirsiniz.</div>
 <div id="adminReceipts" class="hint" style="margin-top:12px">Henüz belge yüklenmedi.</div>
@@ -188,23 +193,22 @@ async function currentProfile(){
 }
 async function loadMemberInbox(profile){
  const host=$('memberInbox');if(!host)return;
- host.textContent='Mesajlar yükleniyor...';
- const {data,error}=await db.from('member_messages').select('id,title,body,created_at,read_at').eq('user_id',profile.id).order('created_at',{ascending:false}).limit(50);
+ host.textContent='Yeni mesajlar kontrol ediliyor...';
+ const {data,error}=await db.from('member_messages').select('id,title,body,created_at,read_at').eq('user_id',profile.id).is('read_at',null).order('created_at',{ascending:false}).limit(50);
  if(error){host.textContent='Mesajlar alınamadı: '+error.message;return;}
  host.innerHTML='';
- if(!data?.length){host.textContent='Henüz yönetici mesajı yok.';return;}
+ if(!data?.length){host.textContent='Yeni mesajınız yok.';return;}
  for(const item of data){
-  const card=document.createElement('div');card.className='message '+(item.read_at?'':'success');card.style.margin='10px 0';
+  const {error:readError}=await db.from('member_messages').update({read_at:new Date().toISOString()}).eq('id',item.id).is('read_at',null);
+  if(readError){console.error('Mesaj okundu işaretlenemedi:',readError.message);continue;}
+  const card=document.createElement('div');card.className='message success';card.style.margin='10px 0';
   const heading=document.createElement('strong');heading.textContent=item.title;
   const date=document.createElement('div');date.className='hint';date.textContent=new Date(item.created_at).toLocaleString('tr-TR');
   const body=document.createElement('div');body.style.marginTop='8px';body.textContent=item.body;
-  const state=document.createElement('div');state.className='hint';state.style.marginTop='8px';state.textContent=item.read_at?'Okundu':'Yeni mesaj';
+  const state=document.createElement('div');state.className='hint';state.style.marginTop='8px';state.textContent='Okundu';
   card.append(heading,date,body,state);host.appendChild(card);
-  if(!item.read_at){
-   const {error:readError}=await db.from('member_messages').update({read_at:new Date().toISOString()}).eq('id',item.id);
-   if(!readError)state.textContent='Okundu';
-  }
  }
+ host.insertAdjacentHTML('beforeend','<p class="hint">Okuduğunuz mesajlar bu bölümden kaldırılır.</p>');
 }
 
 async function loadUser(profile){
@@ -293,11 +297,33 @@ async function sendMemberPush(){
 }
 $('sendPushButton')?.addEventListener('click',sendMemberPush);
 
+async function loadAdminMessageStatus(){
+ const host=$('adminMessageStatus');if(!host)return;
+ const {data,error}=await db.from('member_messages').select('id,user_id,title,body,created_at,read_at').order('created_at',{ascending:false}).limit(300);
+ if(error){host.textContent='Mesaj durumu alınamadı: '+error.message;return;}
+ host.innerHTML='';
+ if(!data?.length){host.textContent='Henüz gönderilmiş mesaj yok.';return;}
+ const ids=[...new Set(data.map(x=>x.user_id))];
+ const {data:profiles,error:profileError}=await db.from('profiles').select('id,username').in('id',ids);
+ if(profileError){host.textContent='Üye adları alınamadı: '+profileError.message;return;}
+ const names=new Map((profiles||[]).map(p=>[p.id,p.username]));
+ for(const item of data){
+  const row=document.createElement('div');row.className='file-row';
+  const info=document.createElement('div');info.style.flex='1';
+  const title=document.createElement('strong');title.textContent=(names.get(item.user_id)||'Silinmiş kullanıcı')+' · '+item.title;
+  const body=document.createElement('div');body.textContent=item.body;
+  const date=document.createElement('div');date.className='hint';date.textContent='Gönderildi: '+new Date(item.created_at).toLocaleString('tr-TR');
+  const status=document.createElement('div');status.className='hint';status.textContent=item.read_at?'Okundu: '+new Date(item.read_at).toLocaleString('tr-TR'):'Henüz okunmadı';
+  info.append(title,body,date,status);row.append(info);host.append(row);
+ }
+}
+
 async function loadAdmin(){
  showOnly('adminPanel');
  await loadActivityMembers();
  await loadPendingMembers();
  await loadPushTargets();
+ await loadAdminMessageStatus();
  const {data:profiles,error}=await db.from('profiles').select('id,username,role,account_status').order('username');
  if(error) throw error;
  const {data:records,error:recordError}=await db.from('tax_records').select('user_id,amount');
