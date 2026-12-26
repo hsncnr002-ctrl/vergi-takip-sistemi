@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "267745578119",
+    "project_id": "vergi-takip-sistemi",
+    "storage_bucket": "vergi-takip-sistemi.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:267745578119:android:4770536fe385c5dd567c22",
+        "android_client_info": {
+          "package_name": "com.vergitakip.sistem"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAYOthfKP6N3ttFBPmeAOE2JSpjRHPOdUM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
