@@ -223,11 +223,13 @@ async function registerPushNotifications(){
  try{
   const {data:{user}}=await db.auth.getUser();if(!user)return;
   if(window.Capacitor?.isNativePlatform?.()){
-   const PushNotifications=window.Capacitor?.Plugins?.PushNotifications;
-   if(!PushNotifications)throw new Error('Android bildirim eklentisi yüklenemedi.');
+   // Capacitor 7 plugins must be registered from their JavaScript package; they are not guaranteed on window.Capacitor.Plugins.
+   const nativePushModule = await import('https://esm.sh/@capacitor/push-notifications@7.0.3?bundle');
+   const PushNotifications = nativePushModule.PushNotifications;
+   if(!PushNotifications)throw new Error('Android bildirim eklentisi yüklenemedi. Uygulamayı güncelleyin.');
    PushNotifications.addListener('registration',async token=>{
     const {error}=await db.from('push_tokens').upsert({user_id:user.id,platform:'android',token:token.value,updated_at:new Date().toISOString()},{onConflict:'token'});
-    if(error)console.warn('Android bildirim kaydı:',error.message);
+    if(error)console.error('Android bildirim tokenı Supabase’e kaydedilemedi:',error.message); else console.info('Android bildirim cihazı kaydedildi.');
    });
    PushNotifications.addListener('registrationError',e=>console.warn('Push kayıt hatası',e));
    let perm=await PushNotifications.checkPermissions();
@@ -244,7 +246,7 @@ async function registerPushNotifications(){
    const messaging=getMessaging(app);
    const sw=await navigator.serviceWorker.register('/firebase-messaging-sw.js');
    const token=await getToken(messaging,{vapidKey:'BLvAQz7wjYGZibxF7Dy0YTXn0xiFEyNOyOg6yq7GqqjAivCcuOTWwMrCoelNst1qWjXKiXbvhSdMA7dPcaQLjm4',serviceWorkerRegistration:sw});
-   if(token){const {error}=await db.from('push_tokens').upsert({user_id:user.id,platform:'web',token,updated_at:new Date().toISOString()},{onConflict:'token'});if(error)console.warn('Web bildirim kaydı:',error.message);}
+   if(token){const {error}=await db.from('push_tokens').upsert({user_id:user.id,platform:'web',token,updated_at:new Date().toISOString()},{onConflict:'token'});if(error)console.error('Web bildirim tokenı Supabase’e kaydedilemedi:',error.message);else console.info('Web bildirim cihazı kaydedildi.');}
   }
  }catch(e){console.warn('Bildirim izni/kaydı alınamadı:',e);}
 }
