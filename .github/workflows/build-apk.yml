@@ -35,8 +35,27 @@ jobs:
       - name: Configure Firebase Android
         run: |
           cp google-services.json android/app/google-services.json
-          sed -i "/id 'com.android.application'/a\\    id 'com.google.gms.google-services'" android/app/build.gradle
-          sed -i "/^plugins {/a\\    id 'com.google.gms.google-services' version '4.4.3' apply false" android/build.gradle
+          python3 - <<'PY'
+          from pathlib import Path
+          app = Path("android/app/build.gradle")
+          root = Path("android/build.gradle")
+          app_text = app.read_text()
+          root_text = root.read_text()
+          plugin = "id 'com.google.gms.google-services'"
+          if plugin not in app_text:
+              if "plugins {" in app_text:
+                  app_text = app_text.replace("plugins {", "plugins {\\n    " + plugin, 1)
+              else:
+                  app_text = "apply plugin: '" + "com.google.gms.google-services" + "'\\n" + app_text
+              app.write_text(app_text)
+          root_plugin = "id 'com.google.gms.google-services' version '4.4.3' apply false"
+          if root_plugin not in root_text:
+              if "plugins {" in root_text:
+                  root_text = root_text.replace("plugins {", "plugins {\\n    " + root_plugin, 1)
+              else:
+                  root_text = "plugins {\\n    " + root_plugin + "\\n}\\n" + root_text
+              root.write_text(root_text)
+          PY
       - name: Sync Android project
         run: npx cap sync android
       - name: Build APK
