@@ -18,6 +18,10 @@ button{border:0;border-radius:9px;padding:12px 16px;background:var(--accent);col
 .actions{display:flex;gap:10px;flex-wrap:wrap}.hidden{display:none!important}.message{padding:12px;border-radius:9px;background:#192b40;margin:12px 0;white-space:pre-wrap}.error{border:1px solid #a84c4c;color:#ffd5d5}.success{border:1px solid #398b70;color:#c9ffeb}
 table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:middle}th{color:#a9bad0;font-size:13px}
 .amount{font-size:34px;font-weight:850;color:var(--accent);margin:10px 0}.topline{display:flex;justify-content:space-between;gap:15px;align-items:center;flex-wrap:wrap}
+ .upload-box{border:1px dashed #60758f;border-radius:12px;padding:22px;text-align:center;background:#0c1728;margin:12px 0}
+.upload-box input{border:0;background:transparent;max-width:100%;margin:10px auto}
+.file-row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.file-row a{color:var(--accent);font-weight:700;text-decoration:none}
 @media(max-width:600px){main{margin:18px auto}.panel{padding:17px}table{font-size:13px}th,td{padding:8px 5px}}
 </style>
 </head>
@@ -33,7 +37,7 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <button type="submit">Giriş Yap</button>
 </form>
 <div id="loginMessage" class="message hidden"></div>
-<p class="hint">Bu sistemde görüntülenen tutarlar yönetici tarafından girilen bilgilendirme tutarlarıdır. GİB veya başka bir kamu kurumundan otomatik borç sorgulaması yapılmaz.</p>
+<p class="hint">Bu tutar sadece bilgilendirme amaçlıdır.</p>
 </section>
 
 <section id="userPanel" class="panel hidden">
@@ -41,7 +45,23 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div class="muted" style="margin-top:24px">Yönetici tarafından hesabınıza tanımlanan tutar</div>
 <div class="amount" id="userAmount">₺0,00</div>
 <div id="userDescription" class="muted"></div>
-<p class="hint">Bu tutar sistem yöneticisinin girdiği bilgilendirme kaydıdır; resmî vergi borcu veya GİB sorgulama sonucu değildir.</p>
+<p class="hint">Bu tutar sadece bilgilendirme amaçlıdır.</p>
+<div class="panel" style="margin-top:22px">
+<h2>Örnek dekont yükle</h2>
+<p class="hint">Dekont veya ilgili belge görselini/PDF dosyasını buradan yöneticiye iletebilirsiniz.</p>
+<form id="receiptForm">
+<div class="upload-box">
+<div style="font-size:30px">⇧</div>
+<strong>Görselini veya PDF dosyanı seç</strong>
+<input id="receiptFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required>
+<div class="hint">JPG, PNG, WEBP veya PDF · En fazla 10 MB</div>
+</div>
+<button type="submit" id="receiptUploadButton">Dosyayı Yükle</button>
+</form>
+<div id="receiptMessage" class="message hidden"></div>
+<h2 style="margin-top:22px">Yüklediğim belgeler</h2>
+<div id="userReceipts" class="hint">Henüz belge yüklenmedi.</div>
+</div>
 <div id="userMessage" class="message hidden"></div>
 </section>
 
@@ -76,12 +96,18 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div style="overflow-x:auto"><table><thead><tr><th>Kullanıcı adı</th><th>Rol</th><th>Tanımlı tutar</th></tr></thead><tbody id="usersTable"></tbody></table></div>
 <div id="listMessage" class="message hidden"></div>
 </div>
+<div class="panel">
+<h2>Kullanıcıların yüklediği dekontlar</h2>
+<div class="hint">Kullanıcıların gönderdiği dosyaları buradan görüntüleyebilirsiniz.</div>
+<div id="adminReceipts" class="hint" style="margin-top:12px">Henüz belge yüklenmedi.</div>
+</div>
 </section>
 </main>
 <script>
 const SUPABASE_URL = "https://lqyhtxiitawkflouqlpz.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ojVC6YNR49F1kImCYnuHdQ_U4SFtsAs";
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const RECEIPT_BUCKET = "tax-receipts";
 const $ = id => document.getElementById(id);
 const emailFor = username => `${username.trim().toLowerCase()}@users.vergitakip.invalid`;
 function showMessage(id, text, ok=false){const el=$(id);el.textContent=text;el.className='message '+(ok?'success':'error');}
@@ -100,6 +126,7 @@ async function loadUser(profile){
  $('userAmount').textContent=data?money(data.amount):'Henüz tutar girilmedi';
  $('userDescription').textContent=data?.description||'Hesabınıza henüz bir açıklama eklenmedi.';
  showOnly('userPanel');
+ await loadUserReceipts(profile);
 }
 async function loadAdmin(){
  showOnly('adminPanel');
@@ -118,7 +145,71 @@ async function loadAdmin(){
   [p.username,p.role,p.role==='admin'?'—':(amounts.has(p.id)?money(amounts.get(p.id)):'Tanımlanmadı')].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});
   $('usersTable').appendChild(tr);
  });
+ await loadAdminReceipts();
 }
+
+async function signedReceiptUrl(path){
+ const {data,error}=await db.storage.from(RECEIPT_BUCKET).createSignedUrl(path,300);
+ if(error) throw error;
+ return data.signedUrl;
+}
+async function loadUserReceipts(profile){
+ const host=$('userReceipts');
+ host.textContent='Belgeler yükleniyor...';
+ const {data,error}=await db.from('receipt_submissions').select('id,file_name,file_path,created_at').eq('user_id',profile.id).order('created_at',{ascending:false});
+ if(error){host.textContent='Belgeler alınamadı: '+error.message;return;}
+ host.innerHTML='';
+ if(!data?.length){host.textContent='Henüz belge yüklenmedi.';return;}
+ for(const item of data){
+  const row=document.createElement('div');row.className='file-row';
+  const label=document.createElement('span');label.textContent=item.file_name+' · '+new Date(item.created_at).toLocaleString('tr-TR');
+  const link=document.createElement('a');link.textContent='Görüntüle';link.href=await signedReceiptUrl(item.file_path);link.target='_blank';link.rel='noopener';
+  row.append(label,link);host.appendChild(row);
+ }
+}
+async function loadAdminReceipts(){
+ const host=$('adminReceipts');
+ host.textContent='Belgeler yükleniyor...';
+ const {data,error}=await db.from('receipt_submissions').select('id,user_id,file_name,file_path,created_at').order('created_at',{ascending:false});
+ if(error){host.textContent='Belgeler alınamadı: '+error.message;return;}
+ host.innerHTML='';
+ if(!data?.length){host.textContent='Henüz belge yüklenmedi.';return;}
+ const ids=[...new Set(data.map(x=>x.user_id))];
+ const {data:profiles, error:profileError}=await db.from('profiles').select('id,username').in('id',ids);
+ if(profileError){host.textContent='Kullanıcı bilgileri alınamadı: '+profileError.message;return;}
+ const names=new Map((profiles||[]).map(p=>[p.id,p.username]));
+ for(const item of data){
+  const row=document.createElement('div');row.className='file-row';
+  const label=document.createElement('span');
+  label.textContent=(names.get(item.user_id)||'Bilinmeyen kullanıcı')+' · '+item.file_name+' · '+new Date(item.created_at).toLocaleString('tr-TR');
+  const link=document.createElement('a');link.textContent='Dekontu görüntüle';link.href=await signedReceiptUrl(item.file_path);link.target='_blank';link.rel='noopener';
+  row.append(label,link);host.appendChild(row);
+ }
+}
+$('receiptForm').addEventListener('submit',async e=>{
+ e.preventDefault();hideMessage('receiptMessage');
+ const file=$('receiptFile').files[0];
+ if(!file)return;
+ if(file.size>10*1024*1024){showMessage('receiptMessage','Dosya boyutu 10 MB sınırını aşamaz.');return;}
+ const allowed=['image/jpeg','image/png','image/webp','application/pdf'];
+ if(!allowed.includes(file.type)){showMessage('receiptMessage','Yalnızca JPG, PNG, WEBP veya PDF yükleyebilirsiniz.');return;}
+ $('receiptUploadButton').disabled=true;$('receiptUploadButton').textContent='Yükleniyor...';
+ try{
+  const {data:{user}}=await db.auth.getUser();
+  if(!user)throw new Error('Oturum bulunamadı.');
+  const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+  const path=user.id+'/'+crypto.randomUUID()+'-'+safeName;
+  const {error:uploadError}=await db.storage.from(RECEIPT_BUCKET).upload(path,file,{contentType:file.type,upsert:false});
+  if(uploadError)throw uploadError;
+  const {error:insertError}=await db.from('receipt_submissions').insert({user_id:user.id,file_name:file.name,file_path:path,mime_type:file.type});
+  if(insertError){await db.storage.from(RECEIPT_BUCKET).remove([path]);throw insertError;}
+  showMessage('receiptMessage','Belgeniz yöneticiye başarıyla iletildi.',true);
+  $('receiptForm').reset();
+  const profile=await currentProfile();await loadUserReceipts(profile);
+ }catch(err){showMessage('receiptMessage','Yükleme yapılamadı: '+err.message);}
+ finally{$('receiptUploadButton').disabled=false;$('receiptUploadButton').textContent='Dosyayı Yükle';}
+});
+
 async function refresh(){
  const {data:{session}}=await db.auth.getSession();
  if(!session){showOnly('loginPanel');return;}
