@@ -314,7 +314,15 @@ async function loadAdminMessageStatus(){
   const body=document.createElement('div');body.textContent=item.body;
   const date=document.createElement('div');date.className='hint';date.textContent='Gönderildi: '+new Date(item.created_at).toLocaleString('tr-TR');
   const status=document.createElement('div');status.className='hint';status.textContent=item.read_at?'Okundu: '+new Date(item.read_at).toLocaleString('tr-TR'):'Henüz okunmadı';
-  info.append(title,body,date,status);row.append(info);host.append(row);
+  const del=document.createElement('button');del.type='button';del.className='danger';del.textContent='Sil';
+  del.addEventListener('click',async()=>{
+   if(!confirm('Bu gönderilmiş mesaj kaydı kalıcı olarak silinsin mi?'))return;
+   del.disabled=true;del.textContent='Siliniyor...';
+   const {error:deleteError}=await db.from('member_messages').delete().eq('id',item.id);
+   if(deleteError){alert('Mesaj silinemedi: '+deleteError.message);del.disabled=false;del.textContent='Sil';return;}
+   await loadAdminMessageStatus();
+  });
+  info.append(title,body,date,status);row.append(info,del);host.append(row);
  }
 }
 
