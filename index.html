@@ -64,6 +64,11 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <div class="amount" id="userAmount">₺0,00</div>
 <div id="userDescription" class="muted"></div>
 <p class="hint">Bu tutar sadece bilgilendirme amaçlıdır.</p>
+<div class="panel" style="margin-top:22px;border-color:#327b68">
+<h2>Yönetici mesajları</h2>
+<p class="hint">Yönetici tarafından gönderilen mesajlar burada saklanır.</p>
+<div id="memberInbox" class="hint">Mesajlar yükleniyor...</div>
+</div>
 <div class="panel" style="margin-top:22px">
 <h2>Örnek dekont yükle</h2>
 <p class="hint">Dekont veya ilgili belge görselini/PDF dosyasını buradan yöneticiye iletebilirsiniz.</p>
@@ -181,6 +186,27 @@ async function currentProfile(){
  }
  if(result.error) throw result.error; return result.data;
 }
+async function loadMemberInbox(profile){
+ const host=$('memberInbox');if(!host)return;
+ host.textContent='Mesajlar yükleniyor...';
+ const {data,error}=await db.from('member_messages').select('id,title,body,created_at,read_at').eq('user_id',profile.id).order('created_at',{ascending:false}).limit(50);
+ if(error){host.textContent='Mesajlar alınamadı: '+error.message;return;}
+ host.innerHTML='';
+ if(!data?.length){host.textContent='Henüz yönetici mesajı yok.';return;}
+ for(const item of data){
+  const card=document.createElement('div');card.className='message '+(item.read_at?'':'success');card.style.margin='10px 0';
+  const heading=document.createElement('strong');heading.textContent=item.title;
+  const date=document.createElement('div');date.className='hint';date.textContent=new Date(item.created_at).toLocaleString('tr-TR');
+  const body=document.createElement('div');body.style.marginTop='8px';body.textContent=item.body;
+  const state=document.createElement('div');state.className='hint';state.style.marginTop='8px';state.textContent=item.read_at?'Okundu':'Yeni mesaj';
+  card.append(heading,date,body,state);host.appendChild(card);
+  if(!item.read_at){
+   const {error:readError}=await db.from('member_messages').update({read_at:new Date().toISOString()}).eq('id',item.id);
+   if(!readError)state.textContent='Okundu';
+  }
+ }
+}
+
 async function loadUser(profile){
  $('welcome').textContent=`Hoş geldin, ${profile.username}`;
  const {data,error}=await db.from('tax_records').select('amount,description,updated_at').eq('user_id',profile.id).maybeSingle();
@@ -188,6 +214,7 @@ async function loadUser(profile){
  $('userAmount').textContent=data?money(data.amount):'Henüz tutar girilmedi';
  $('userDescription').textContent=data?.description||'Hesabınıza henüz bir açıklama eklenmedi.';
  showOnly('userPanel');
+ await loadMemberInbox(profile);
  await loadUserReceipts(profile);
 }
 async function manageUserAccount(userId,action,username){
